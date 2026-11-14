@@ -714,7 +714,10 @@ nsapi_error_t TLSSocketWrapper::close()
 
     int ret = 0;
     if (_handshake_completed) {
-        _transport->set_blocking(true);
+        // Keep the timeout the user configured (blocking forever only if the socket was blocking).
+        // Forcing blocking mode here makes close_notify hang indefinitely when the peer or link is gone,
+        // e.g. right after a send/recv timed out, which defeats set_timeout().
+        _transport->set_timeout(_timeout);
         ret = mbedtls_ssl_close_notify(&_ssl);
         if (ret) {
             print_mbedtls_error("mbedtls_ssl_close_notify", ret);
