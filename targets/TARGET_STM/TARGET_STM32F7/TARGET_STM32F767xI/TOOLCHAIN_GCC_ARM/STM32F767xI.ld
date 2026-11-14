@@ -19,11 +19,11 @@
 
 
 #if !defined(MBED_APP_START)
-  #define MBED_APP_START  MBED_ROM_START
+  #define MBED_APP_START  MBED_CONFIGURED_ROM_BANK_ROM_VIA_AXIM_BUS_START
 #endif
 
 #if !defined(MBED_APP_SIZE)
-  #define MBED_APP_SIZE  MBED_ROM_SIZE
+  #define MBED_APP_SIZE  MBED_CONFIGURED_ROM_BANK_ROM_VIA_AXIM_BUS_SIZE
 #endif
 
 M_CRASH_DATA_RAM_SIZE = 0x100;
@@ -40,7 +40,7 @@ STACK_SIZE = MBED_CONF_TARGET_BOOT_STACK_SIZE;
 #define MBED_RAM0_SIZE   (MBED_RAM_SIZE + MBED_RAM1_SIZE - MBED_VECTTABLE_RAM_SIZE)
 
 MEMORY
-{ 
+{
   FLASH (rx) : ORIGIN = MBED_APP_START, LENGTH = MBED_APP_SIZE
   RAM (rwx)  : ORIGIN = MBED_RAM0_START, LENGTH = MBED_RAM0_SIZE
 }
@@ -49,7 +49,7 @@ MEMORY
  * with other linker script that defines memory regions FLASH and RAM.
  * It references following symbols, which must be defined in code:
  *   Reset_Handler : Entry of reset handler
- * 
+ *
  * It defines following symbols, which code can use without definition:
  *   __exidx_start
  *   __exidx_end
@@ -116,7 +116,7 @@ SECTIONS
 
     __etext = .;
     _sidata = .;
-    
+
     .crash_data_ram :
     {
         . = ALIGN(8);
