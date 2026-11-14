@@ -534,6 +534,12 @@ namespace mbed {
     public:
         CompositeEMAC::ErrCode init() override {
             rxPoolPayloadSize = memory_manager->get_pool_alloc_unit(RX_BUFFER_ALIGN);
+            // With a data cache, RX_BUFFER_ALIGN is the cache line size. The buffer start is aligned to it,
+            // so the size must be a whole number of lines too. Otherwise the cache invalidate after reception
+            // also covers the first bytes after the buffer, which can be the header of the next pool pbuf
+            // (pool elements are not line-aligned), and discards CPU writes to it that are still in the cache:
+            // corrupted next/payload/len/type fields, then faults or endless loops in the lwIP thread.
+            rxPoolPayloadSize -= rxPoolPayloadSize % RX_BUFFER_ALIGN;
             rxBuildIndex = 0;
             rxNextIndex = 0;
 
@@ -577,6 +583,13 @@ namespace mbed {
 
                 // Store buffer address
                 rxDescStackBufs[rxBuildIndex] = buffer;
+
+#if __DCACHE_PRESENT
+                // Drop any cached (possibly dirty) lines of the buffer before the DMA owns it,
+                // otherwise a later eviction can overwrite received data. The range is exactly the
+                // buffer's own cache lines (see init()), so nothing next to it is affected.
+                SCB_InvalidateDCache_by_Addr(memory_manager->get_ptr(buffer), rxPoolPayloadSize);
+#endif
 
                 // Send descriptor to DMA
                 returnDescriptor(rxBuildIndex, static_cast<uint8_t *>(memory_manager->get_ptr(buffer)));
