@@ -335,10 +335,9 @@ private:
     void _connection_status_handler();
     void _eap_timeout_handler();
     void _eap_err_code_handler();
-    void _eap_error_handler();
-    bool _eap_oob_registered = false;
-    bool _eap_active = false;
-    bool _eap_error = false;
+    void _error_handler();
+    void _catch_errors(bool on);
+    bool _error_seen = false;
     int _eap_result = -1;
     void _packet_handler();
     void _clear_socket_packets(int id);

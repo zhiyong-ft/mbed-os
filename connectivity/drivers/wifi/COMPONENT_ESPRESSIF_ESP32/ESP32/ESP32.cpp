@@ -453,59 +453,61 @@ bool ESP32::connect(const char *ap, const char *passPhrase)
 }
 
 // AT+CWJEAP answers OK, or "+CWJEAP:Timeout" then ERROR, or ERROR (with "ERR CODE:0x..." while AT+SYSLOG=1).
-// Out-of-band handlers catch the failure lines so the wait for OK ends at ERROR instead of at the timeout.
+// While an enterprise or mfg_nvs command runs, out-of-band handlers catch the failure lines, so the wait for OK
+// ends at ERROR instead of at the timeout and an explicit ERROR can be told from no answer. Removed afterwards.
 void ESP32::_eap_timeout_handler()
 {
-    if (_eap_active) {
-        _eap_result = 1;
-    }
+    _eap_result = 1;
 }
 
 void ESP32::_eap_err_code_handler()
 {
     unsigned int code;
-    if (_parser.recv("0x%x\n", &code) && _eap_active && _eap_result != 1) {
+    if (_parser.recv("0x%x\n", &code) && _eap_result != 1) {
         _eap_result = (int)code;
     }
 }
 
-void ESP32::_eap_error_handler()
+void ESP32::_error_handler()
 {
-    if (_eap_active) {
-        _eap_error = true;
-        _parser.abort();
+    _error_seen = true;
+    _parser.abort();
+}
+
+void ESP32::_catch_errors(bool on)
+{
+    if (on) {
+        _error_seen = false;
+        _eap_result = -1;
+        _parser.oob("+CWJEAP:Timeout", callback(this, &ESP32::_eap_timeout_handler));
+        _parser.oob("ERR CODE:", callback(this, &ESP32::_eap_err_code_handler));
+        _parser.oob("ERROR", callback(this, &ESP32::_error_handler));
+    } else {
+        _parser.remove_oob("+CWJEAP:Timeout");
+        _parser.remove_oob("ERR CODE:");
+        _parser.remove_oob("ERROR");
     }
 }
 
 int ESP32::connect_eap(const char *args, uint32_t timeout_ms)
 {
-    int result;
+    int result = -1;
 
     _wifi_status = STATUS_DISCONNECTED;
 
     _smutex.lock();
     _startup_wifi();
-    if (!_eap_oob_registered) {
-        _parser.oob("+CWJEAP:Timeout", callback(this, &ESP32::_eap_timeout_handler));
-        _parser.oob("ERR CODE:", callback(this, &ESP32::_eap_err_code_handler));
-        _parser.oob("ERROR", callback(this, &ESP32::_eap_error_handler));
-        _eap_oob_registered = true;
-    }
     // Credentials are kept in the base's EEPROM, not in the ESP's flash
     bool ok = _parser.send("AT+SYSSTORE=0") && _parser.recv("OK")
               && _parser.send("AT+SYSLOG=1") && _parser.recv("OK");
     if (ok) {
-        _eap_active = true;
-        _eap_error = false;
-        _eap_result = -1;
+        _catch_errors(true);
         setTimeout(timeout_ms);
         ok = _parser.send("AT+CWJEAP=%s", args) && _parser.recv("OK");
         setTimeout();
-        _eap_active = false;
+        _catch_errors(false);
         result = ok ? 0 : _eap_result;
         _parser.send("AT+SYSLOG=0") && _parser.recv("OK");
-    } else {
-        result = -1;
     }
     _smutex.unlock();
     return result;
@@ -529,12 +531,14 @@ bool ESP32::mfg_write(const char *ns, const char *key, const uint8_t *data, uint
 
     _smutex.lock();
     _startup_wifi();
+    _catch_errors(true);
     setTimeout(10000);
     ret = _parser.send("AT+SYSMFG=2,\"%s\",\"%s\",8,%lu", ns, key, (unsigned long)len)
           && _parser.recv(">")
           && (_parser.write((const char *)data, (int)len) >= 0)
           && _parser.recv("OK");
     setTimeout();
+    _catch_errors(false);
     _smutex.unlock();
     return ret;
 }
@@ -545,15 +549,20 @@ bool ESP32::mfg_erase(const char *ns, const char *key)
 
     _smutex.lock();
     _startup_wifi();
+    _catch_errors(true);
     setTimeout(10000);
     ret = _parser.send("AT+SYSMFG=0,\"%s\",\"%s\"", ns, key)
           && _parser.recv("OK");
-    if (!ret) {
-        // Erasing a key that is not there may answer ERROR: gone if reading it fails too
+    if (!ret && _error_seen) {
+        // Erasing a key that is not there may answer ERROR: gone only if reading it answers ERROR too.
+        // No answer at all (ESP hung or off) is never taken as erased.
+        _error_seen = false;
         setTimeout(2000);
-        ret = !(_parser.send("AT+SYSMFG=1,\"%s\",\"%s\"", ns, key) && _parser.recv("OK"));
+        bool present = _parser.send("AT+SYSMFG=1,\"%s\",\"%s\"", ns, key) && _parser.recv("OK");
+        ret = !present && _error_seen;
     }
     setTimeout();
+    _catch_errors(false);
     _smutex.unlock();
     return ret;
 }
