@@ -67,6 +67,29 @@ public:
 
     int set_credentials(const char *ssid, const char *pass, nsapi_security_t security = NSAPI_SECURITY_NONE) override;
 
+    /** Join a WPA-Enterprise network (ESP-AT AT+CWJEAP)
+     *
+     *  @param ssid       the network name
+     *  @param jeap_args  the text after "AT+CWJEAP=", already quoted and escaped
+     *  @param timeout_ms how long to wait for the join result
+     *  @return NSAPI_ERROR_OK, NSAPI_ERROR_PARAMETER, NSAPI_ERROR_DHCP_FAILURE, NSAPI_ERROR_DEVICE_ERROR or
+     *          NSAPI_ERROR_AUTH_FAILURE (see last_eap_result())
+     */
+    int connect_enterprise(const char *ssid, const char *jeap_args, uint32_t timeout_ms);
+
+    /** Result of the last connect_enterprise(): 0 ok, 1 timeout, ESP-AT error code, -1 no or unknown reply */
+    int last_eap_result() const
+    {
+        return _last_eap_result;
+    }
+
+    /** ESP clock (AT+SYSTIMESTAMP) */
+    bool esp_set_timestamp(uint32_t epoch);
+
+    /** Manufacturing NVS (AT+SYSMFG): certificates for WPA-Enterprise */
+    bool esp_mfg_write(const char *ns, const char *key, const uint8_t *data, uint32_t len);
+    bool esp_mfg_erase(const char *ns, const char *key);
+
     int set_channel(uint8_t channel) override;
 
     int disconnect() override;
@@ -119,6 +142,7 @@ private:
     bool _dhcp;
     char _ap_ssid[33]; /* 32 is what 802.11 defines as longest possible name; +1 for the \0 */
     char _ap_pass[64]; /* The longest allowed passphrase */
+    int _last_eap_result = -1;
     nsapi_security_t _ap_sec;
     SocketAddress _ip_address;
     SocketAddress _netmask;

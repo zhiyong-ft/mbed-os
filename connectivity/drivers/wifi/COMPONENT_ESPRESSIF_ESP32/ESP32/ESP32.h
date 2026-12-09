@@ -91,6 +91,30 @@ public:
     bool connect(const char *ap, const char *passPhrase);
 
     /**
+    * Connect ESP32 to a WPA-Enterprise AP (ESP-AT built with AT+CWJEAP)
+    *
+    * @param args the text after "AT+CWJEAP=", already quoted and escaped
+    * @param timeout_ms how long to wait for the result
+    * @return 0 connected, 1 +CWJEAP:Timeout, the ESP-AT error code from ERR CODE:0x..., -1 otherwise
+    */
+    int connect_eap(const char *args, uint32_t timeout_ms);
+
+    /**
+    * Set the ESP32 clock (AT+SYSTIMESTAMP), needed to check the server certificate dates
+    */
+    bool set_timestamp(uint32_t epoch);
+
+    /**
+    * Write a binary value into the manufacturing NVS partition (AT+SYSMFG write)
+    */
+    bool mfg_write(const char *ns, const char *key, const uint8_t *data, uint32_t len);
+
+    /**
+    * Erase a value from the manufacturing NVS partition; true when the key is gone afterwards
+    */
+    bool mfg_erase(const char *ns, const char *key);
+
+    /**
     * Disconnect ESP32 from AP
     *
     * @return true only if ESP32 is disconnected successfully
@@ -309,6 +333,13 @@ private:
     void _closed_handler_3();
     void _closed_handler_4();
     void _connection_status_handler();
+    void _eap_timeout_handler();
+    void _eap_err_code_handler();
+    void _eap_error_handler();
+    bool _eap_oob_registered = false;
+    bool _eap_active = false;
+    bool _eap_error = false;
+    int _eap_result = -1;
     void _packet_handler();
     void _clear_socket_packets(int id);
     void event();

@@ -134,6 +134,54 @@ int ESP32Interface::connect()
     return NSAPI_ERROR_OK;
 }
 
+int ESP32Interface::connect_enterprise(const char *ssid, const char *jeap_args, uint32_t timeout_ms)
+{
+    if ((ssid == NULL) || (ssid[0] == 0) || (jeap_args == NULL)) {
+        return NSAPI_ERROR_PARAMETER;
+    }
+    memset(_ap_ssid, 0, sizeof(_ap_ssid));
+    strncpy(_ap_ssid, ssid, sizeof(_ap_ssid) - 1);
+    memset(_ap_pass, 0, sizeof(_ap_pass));
+
+    _init();
+    _last_eap_result = -1;
+
+    if (!_esp->dhcp(_dhcp, 1)) {
+        return NSAPI_ERROR_DHCP_FAILURE;
+    }
+    if (!_dhcp) {
+        if (!_esp->set_network(_ip_address.get_ip_address(), _netmask.get_ip_address(), _gateway.get_ip_address())) {
+            return NSAPI_ERROR_DEVICE_ERROR;
+        }
+    }
+
+    set_connection_status(NSAPI_STATUS_CONNECTING);
+    _last_eap_result = _esp->connect_eap(jeap_args, timeout_ms);
+    if (_last_eap_result != 0) {
+        set_connection_status(NSAPI_STATUS_DISCONNECTED);
+        return NSAPI_ERROR_AUTH_FAILURE;
+    }
+    return NSAPI_ERROR_OK;
+}
+
+bool ESP32Interface::esp_set_timestamp(uint32_t epoch)
+{
+    _init();
+    return _esp->set_timestamp(epoch);
+}
+
+bool ESP32Interface::esp_mfg_write(const char *ns, const char *key, const uint8_t *data, uint32_t len)
+{
+    _init();
+    return _esp->mfg_write(ns, key, data, len);
+}
+
+bool ESP32Interface::esp_mfg_erase(const char *ns, const char *key)
+{
+    _init();
+    return _esp->mfg_erase(ns, key);
+}
+
 int ESP32Interface::set_credentials(const char *ssid, const char *pass, nsapi_security_t security)
 {
     int ret = NSAPI_ERROR_OK;

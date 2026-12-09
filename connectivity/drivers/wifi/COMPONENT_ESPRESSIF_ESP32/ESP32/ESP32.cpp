@@ -452,6 +452,112 @@ bool ESP32::connect(const char *ap, const char *passPhrase)
     return ret;
 }
 
+// AT+CWJEAP answers OK, or "+CWJEAP:Timeout" then ERROR, or ERROR (with "ERR CODE:0x..." while AT+SYSLOG=1).
+// Out-of-band handlers catch the failure lines so the wait for OK ends at ERROR instead of at the timeout.
+void ESP32::_eap_timeout_handler()
+{
+    if (_eap_active) {
+        _eap_result = 1;
+    }
+}
+
+void ESP32::_eap_err_code_handler()
+{
+    unsigned int code;
+    if (_parser.recv("0x%x\n", &code) && _eap_active && _eap_result != 1) {
+        _eap_result = (int)code;
+    }
+}
+
+void ESP32::_eap_error_handler()
+{
+    if (_eap_active) {
+        _eap_error = true;
+        _parser.abort();
+    }
+}
+
+int ESP32::connect_eap(const char *args, uint32_t timeout_ms)
+{
+    int result;
+
+    _wifi_status = STATUS_DISCONNECTED;
+
+    _smutex.lock();
+    _startup_wifi();
+    if (!_eap_oob_registered) {
+        _parser.oob("+CWJEAP:Timeout", callback(this, &ESP32::_eap_timeout_handler));
+        _parser.oob("ERR CODE:", callback(this, &ESP32::_eap_err_code_handler));
+        _parser.oob("ERROR", callback(this, &ESP32::_eap_error_handler));
+        _eap_oob_registered = true;
+    }
+    // Credentials are kept in the base's EEPROM, not in the ESP's flash
+    bool ok = _parser.send("AT+SYSSTORE=0") && _parser.recv("OK")
+              && _parser.send("AT+SYSLOG=1") && _parser.recv("OK");
+    if (ok) {
+        _eap_active = true;
+        _eap_error = false;
+        _eap_result = -1;
+        setTimeout(timeout_ms);
+        ok = _parser.send("AT+CWJEAP=%s", args) && _parser.recv("OK");
+        setTimeout();
+        _eap_active = false;
+        result = ok ? 0 : _eap_result;
+        _parser.send("AT+SYSLOG=0") && _parser.recv("OK");
+    } else {
+        result = -1;
+    }
+    _smutex.unlock();
+    return result;
+}
+
+bool ESP32::set_timestamp(uint32_t epoch)
+{
+    bool ret;
+
+    _smutex.lock();
+    _startup_wifi();
+    ret = _parser.send("AT+SYSTIMESTAMP=%lu", (unsigned long)epoch)
+          && _parser.recv("OK");
+    _smutex.unlock();
+    return ret;
+}
+
+bool ESP32::mfg_write(const char *ns, const char *key, const uint8_t *data, uint32_t len)
+{
+    bool ret;
+
+    _smutex.lock();
+    _startup_wifi();
+    setTimeout(10000);
+    ret = _parser.send("AT+SYSMFG=2,\"%s\",\"%s\",8,%lu", ns, key, (unsigned long)len)
+          && _parser.recv(">")
+          && (_parser.write((const char *)data, (int)len) >= 0)
+          && _parser.recv("OK");
+    setTimeout();
+    _smutex.unlock();
+    return ret;
+}
+
+bool ESP32::mfg_erase(const char *ns, const char *key)
+{
+    bool ret;
+
+    _smutex.lock();
+    _startup_wifi();
+    setTimeout(10000);
+    ret = _parser.send("AT+SYSMFG=0,\"%s\",\"%s\"", ns, key)
+          && _parser.recv("OK");
+    if (!ret) {
+        // Erasing a key that is not there may answer ERROR: gone if reading it fails too
+        setTimeout(2000);
+        ret = !(_parser.send("AT+SYSMFG=1,\"%s\",\"%s\"", ns, key) && _parser.recv("OK"));
+    }
+    setTimeout();
+    _smutex.unlock();
+    return ret;
+}
+
 bool ESP32::config_soft_ap(const char *ap, const char *passPhrase, uint8_t chl, uint8_t ecn)
 {
     bool ret;
