@@ -39,6 +39,10 @@
 #ifndef ESP32_MISC_TIMEOUT
 #define ESP32_MISC_TIMEOUT    2000
 #endif
+// Wait for "ready" after a reset: ESP-AT v5 on the ESP32-C5 needs ~3.5 s from reset to ready
+#ifndef ESP32_READY_TIMEOUT
+#define ESP32_READY_TIMEOUT   5000
+#endif
 
 /** ESP32Interface class.
     This is an interface to a ESP32 radio.
@@ -241,6 +245,9 @@ public:
     bool config_soft_ap(const char *ap, const char *passPhrase, uint8_t chl, uint8_t ecn);
 
     bool restart();
+    /** Redo the start-up (EN pulse, wait for ready, AT+RST, Wi-Fi mode) before the next command.
+     *  Replaces a bare EN pulse, after which commands would reach a module that is still booting. */
+    void restart_on_next_use();
     bool get_ssid(char *ap);
     bool cre_server(int port);
     bool del_server();

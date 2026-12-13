@@ -194,7 +194,9 @@ void ESP32::_startup_common()
     if (_p_wifi_en != NULL) {
         _p_wifi_en->write(0);
         ThisThread::sleep_for(10ms);
+        _parser.flush();
         _p_wifi_en->write(1);
+        _parser.set_timeout(ESP32_READY_TIMEOUT);
         _parser.recv("ready");
     } else {
         setTimeout(100);
@@ -229,6 +231,14 @@ bool ESP32::_startup_wifi()
     }
 
     return success;
+}
+
+void ESP32::restart_on_next_use()
+{
+    _smutex.lock();
+    _init_end_common = false;
+    _init_end_wifi = false;
+    _smutex.unlock();
 }
 
 bool ESP32::restart()
@@ -371,7 +381,7 @@ bool ESP32::reset(void)
 #if DEVICE_SERIAL_FC
             _serial.set_flow_control(SerialBase::Disabled);
 #endif
-            setTimeout(2000);//could take 2s
+            _parser.set_timeout(ESP32_READY_TIMEOUT);   // ~3.5 s on the ESP32-C5
             _parser.recv("ready");
             setTimeout(last_timeout_ms);
             _clear_socket_packets(ESP32_ALL_SOCKET_IDS);

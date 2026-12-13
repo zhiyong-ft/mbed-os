@@ -411,11 +411,10 @@ nsapi_error_t ESP32Interface::_init(void)
 
 nsapi_error_t ESP32Interface::_reset(void)
 {
+    // The ESP32 layer pulses EN itself and waits for "ready"; pulsing here left the next commands
+    // (AT+CWDHCP, AT+CWJAP/CWJEAP) going to a module that was still booting
     if (_rst_pin.is_connected()) {
-        _rst_pin.rst_assert();
-        rtos::ThisThread::sleep_for(2ms);
-        _esp->flush();
-        _rst_pin.rst_deassert();
+        _esp->restart_on_next_use();
     }
 
     return NSAPI_ERROR_OK;
