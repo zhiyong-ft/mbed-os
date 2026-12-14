@@ -796,11 +796,15 @@ void ESP32::_packet_handler()
     packet->next = 0;
     packet->index = 0;
 
+    // Read the payload with a short timeout, then give the caller its own timeout back in both cases:
+    // this runs inside whatever recv() was waiting (e.g. a long AT+USEROTA download), which would
+    // otherwise go on with 500 ms per character
     tmp_timeout = last_timeout_ms;
     setTimeout(500);
-    if (!(_parser.read((char *)(packet + 1), amount))) {
+    bool got = _parser.read((char *)(packet + 1), amount);
+    setTimeout(tmp_timeout);
+    if (!got) {
         free(packet);
-        setTimeout(tmp_timeout);
         return;
     }
 
