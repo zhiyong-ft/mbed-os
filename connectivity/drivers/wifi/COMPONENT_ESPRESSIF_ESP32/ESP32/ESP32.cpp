@@ -504,6 +504,7 @@ int ESP32::connect_eap(const char *args, uint32_t timeout_ms)
     int result = -1;
 
     _wifi_status = STATUS_DISCONNECTED;
+    _disc_known = false;
 
     _smutex.lock();
     _startup_wifi();
@@ -511,16 +512,73 @@ int ESP32::connect_eap(const char *args, uint32_t timeout_ms)
     bool ok = _parser.send("AT+SYSSTORE=0") && _parser.recv("OK")
               && _parser.send("AT+SYSLOG=1") && _parser.recv("OK");
     if (ok) {
+        // Start the ESP's disconnect-reason list afresh, to read after a failed join. Its own error window:
+        // an older ESP-AT answers ERROR, and registering the error OOBs twice would add them twice
+        _catch_errors(true);
+        bool disc = _parser.send("AT+LMSDISC") && _parser.recv("OK");
+        _catch_errors(false);
+
         _catch_errors(true);
         setTimeout(timeout_ms);
         ok = _parser.send("AT+CWJEAP=%s", args) && _parser.recv("OK");
         setTimeout();
         _catch_errors(false);
         result = ok ? 0 : _eap_result;
+        if (!ok && disc) {
+            _read_disc();
+        }
         _parser.send("AT+SYSLOG=0") && _parser.recv("OK");
     }
     _smutex.unlock();
     return result;
+}
+
+// AT+LMSDISC? -> +LMSDISC:<count>[,<reason>...]; called with _smutex held
+void ESP32::_read_disc()
+{
+    char line[64];
+
+    _catch_errors(true);
+    bool ok = _parser.send("AT+LMSDISC?")
+              && _parser.recv("+LMSDISC:%63[^\n]\n", line)
+              && _parser.recv("OK");
+    _catch_errors(false);
+    if (!ok) {
+        return;
+    }
+    char *p = line;
+    char *end;
+    unsigned long v = strtoul(p, &end, 10);
+    if (end == p) {
+        return;
+    }
+    _disc_count = (uint16_t)(v > 0xFFFF ? 0xFFFF : v);
+    _disc_kept = 0;
+    while (*end == ',' && _disc_kept < DISC_MAX) {
+        p = end + 1;
+        v = strtoul(p, &end, 10);
+        if (end == p) {
+            break;
+        }
+        _disc_reason[_disc_kept++] = (uint16_t)(v > 0xFFFF ? 0xFFFF : v);
+    }
+    _disc_known = true;
+}
+
+bool ESP32::last_disc(uint16_t &count, uint16_t *reasons, uint8_t max, uint8_t &n) const
+{
+    n = 0;
+    count = 0;
+    if (!_disc_known) {
+        return false;
+    }
+    count = _disc_count;
+    // Keep the most recent ones when the caller has room for fewer
+    uint8_t skip = _disc_kept > max ? (uint8_t)(_disc_kept - max) : 0;
+    for (uint8_t i = skip; i < _disc_kept; i++) {
+        reasons[n++] = _disc_reason[i];
+    }
+    return true;
 }
 
 bool ESP32::set_timestamp(uint32_t epoch)
@@ -570,6 +628,31 @@ bool ESP32::mfg_erase(const char *ns, const char *key)
         setTimeout(2000);
         bool present = _parser.send("AT+SYSMFG=1,\"%s\",\"%s\"", ns, key) && _parser.recv("OK");
         ret = !present && _error_seen;
+    }
+    setTimeout();
+    _catch_errors(false);
+    _smutex.unlock();
+    return ret;
+}
+
+bool ESP32::user_ota(const char *url, uint16_t total_s)
+{
+    bool ret;
+    size_t len = strlen(url);
+
+    _smutex.lock();
+    _startup_wifi();
+    _catch_errors(true);
+    setTimeout(10000);
+    // Plain form only: ESP-AT builds shipped before Oct 2026 reject the optional
+    // <auth>,<ca id>,<network timeout>,<total timeout> arguments with ERROR
+    ret = _parser.send("AT+USEROTA=%u", (unsigned)len)
+          && _parser.recv(">")
+          && (_parser.write(url, (int)len) >= 0);
+    if (ret) {
+        // The download is silent on this port: the wait is per character, so it has to cover all of it
+        setTimeout((uint32_t)total_s * 1000 + 20000);
+        ret = _parser.recv("OK");
     }
     setTimeout();
     _catch_errors(false);

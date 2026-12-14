@@ -164,6 +164,16 @@ int ESP32Interface::connect_enterprise(const char *ssid, const char *jeap_args, 
     return NSAPI_ERROR_OK;
 }
 
+bool ESP32Interface::last_eap_disc(uint16_t &count, uint16_t *reasons, uint8_t max, uint8_t &n) const
+{
+    if (!_esp) {
+        count = 0;
+        n = 0;
+        return false;
+    }
+    return _esp->last_disc(count, reasons, max, n);
+}
+
 bool ESP32Interface::esp_set_timestamp(uint32_t epoch)
 {
     _init();
@@ -180,6 +190,12 @@ bool ESP32Interface::esp_mfg_erase(const char *ns, const char *key)
 {
     _init();
     return _esp->mfg_erase(ns, key);
+}
+
+bool ESP32Interface::esp_user_ota(const char *url, uint16_t total_s)
+{
+    _init();
+    return _esp->user_ota(url, total_s);
 }
 
 int ESP32Interface::set_credentials(const char *ssid, const char *pass, nsapi_security_t security)

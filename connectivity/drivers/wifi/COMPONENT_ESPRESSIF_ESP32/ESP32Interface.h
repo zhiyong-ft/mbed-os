@@ -83,12 +83,18 @@ public:
         return _last_eap_result;
     }
 
+    /** The ESP's disconnect reasons from the last failed connect_enterprise() (AT+LMSDISC); see ESP32::last_disc() */
+    bool last_eap_disc(uint16_t &count, uint16_t *reasons, uint8_t max, uint8_t &n) const;
+
     /** ESP clock (AT+SYSTIMESTAMP) */
     bool esp_set_timestamp(uint32_t epoch);
 
     /** Manufacturing NVS (AT+SYSMFG): certificates for WPA-Enterprise */
     bool esp_mfg_write(const char *ns, const char *key, const uint8_t *data, uint32_t len);
     bool esp_mfg_erase(const char *ns, const char *key);
+
+    /** New ESP-AT firmware from url (AT+USEROTA); on success the ESP restarts by itself, see ESP32::user_ota() */
+    bool esp_user_ota(const char *url, uint16_t total_s);
 
     int set_channel(uint8_t channel) override;
 

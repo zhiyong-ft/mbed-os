@@ -104,6 +104,17 @@ public:
     int connect_eap(const char *args, uint32_t timeout_ms);
 
     /**
+    * The ESP's Wi-Fi disconnects during the last connect_eap(), read only when it failed (AT+LMSDISC?, LMS ESP-AT
+    * builds; others answer ERROR and the join goes ahead without them)
+    *
+    * @param count disconnect events since the join started
+    * @param reasons receives up to max reasons (wifi_err_reason_t numbers), the most recent ones, oldest first
+    * @param n how many were stored
+    * @return false: nothing read (the join worked, or the ESP-AT has no AT+LMSDISC)
+    */
+    bool last_disc(uint16_t &count, uint16_t *reasons, uint8_t max, uint8_t &n) const;
+
+    /**
     * Set the ESP32 clock (AT+SYSTIMESTAMP), needed to check the server certificate dates
     */
     bool set_timestamp(uint32_t epoch);
@@ -117,6 +128,15 @@ public:
     * Erase a value from the manufacturing NVS partition; true when the key is gone afterwards
     */
     bool mfg_erase(const char *ns, const char *key);
+
+    /**
+    * Download and install new ESP-AT firmware from url (plain AT+USEROTA=<len>, so older ESP-AT builds
+    * accept it too; the server is not checked). The ESP has no overall time limit in this form:
+    * blocks until the ESP answers, at most total_s plus a margin. On success the ESP restarts into the new
+    * firmware by itself; the caller has to start it again (reset) before using it.
+    * @return true when the ESP reported OK
+    */
+    bool user_ota(const char *url, uint16_t total_s);
 
     /**
     * Disconnect ESP32 from AP
@@ -346,6 +366,12 @@ private:
     void _catch_errors(bool on);
     bool _error_seen = false;
     int _eap_result = -1;
+    void _read_disc();
+    static const uint8_t DISC_MAX = 8;  // what AT+LMSDISC? reports at most
+    bool _disc_known = false;
+    uint16_t _disc_count = 0;
+    uint16_t _disc_reason[DISC_MAX];
+    uint8_t _disc_kept = 0;
     void _packet_handler();
     void _clear_socket_packets(int id);
     void event();
