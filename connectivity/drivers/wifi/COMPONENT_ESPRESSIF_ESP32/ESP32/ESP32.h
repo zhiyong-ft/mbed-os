@@ -376,6 +376,7 @@ private:
     void _clear_socket_packets(int id);
     void event();
     bool recv_ap(nsapi_wifi_ap_t *ap);
+    bool _reclaim_orphan_ids();
 
     char _ip_buffer[16];
     char _gateway_buffer[16];

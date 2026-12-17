@@ -385,6 +385,9 @@ bool ESP32::reset(void)
             _parser.recv("ready");
             setTimeout(last_timeout_ms);
             _clear_socket_packets(ESP32_ALL_SOCKET_IDS);
+            // A restarted ESP has no connections, and the "n,CLOSED" of the old ones never comes: forget them,
+            // otherwise a slot whose close failed before the restart stays taken until the MCU restarts
+            _id_bits = 0;
 
             if (_parser.send("AT+UART_CUR=%d,8,1,0,%d", _baudrate, _flow_control)
                     && _parser.recv("OK")) {
@@ -1279,18 +1282,95 @@ void ESP32::_connection_status_handler()
 
 int ESP32::get_free_id()
 {
-    // Look for an unused socket
-    int id = -1;
-
-    for (int i = 0; i < SOCKET_COUNT; i++) {
-        if ((!_ids[i]) && ((_id_bits & (1 << i)) == 0)) {
-            id = i;
-            _ids[i] = true;
+    // Look for an unused socket; if there is none, free the slots the ESP no longer has (or still has, after a
+    // close it refused) and look again
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < SOCKET_COUNT; i++) {
+            if ((!_ids[i]) && ((_id_bits & (1 << i)) == 0)) {
+                _ids[i] = true;
+                return i;
+            }
+        }
+        if (pass == 0 && !_reclaim_orphan_ids()) {
             break;
         }
     }
 
-    return id;
+    return -1;
+}
+
+// A slot is orphaned when no socket uses it (_ids false) but the driver still thinks the ESP has a connection on it
+// (_id_bits set): its close was not acknowledged (e.g. the ESP answered "busy p..."), and the "n,CLOSED" that would
+// clear the bit never came. Ask the ESP which links it really has (AT+CIPSTATE?): free the orphans it no longer lists,
+// close again the ones it still lists. Returns true if a slot was freed. Only runs when no slot is free.
+// Bytes of other links that arrive while the list is read are lost, like during a scan (recv_ap()).
+bool ESP32::_reclaim_orphan_ids()
+{
+    uint32_t orphans = 0;
+    for (int i = 0; i < SOCKET_COUNT; i++) {
+        if (!_ids[i] && (_id_bits & (1 << i))) {
+            orphans |= (1 << i);
+        }
+    }
+    if (!orphans) {
+        return false;
+    }
+
+    _smutex.lock();
+    uint32_t listed = 0;
+    bool complete = false;
+    setTimeout(ESP32_MISC_TIMEOUT);
+    if (_parser.send("AT+CIPSTATE?")) {
+        // Reply: zero or more "+CIPSTATE:<link ID>,..." lines, then OK (ERROR if not supported)
+        const char kw_state[] = "+CIPSTATE:";
+        const char kw_ok[] = "\nOK\r\n";
+        const char kw_error[] = "ERROR";
+        int idx_state = 0, idx_ok = 0, idx_error = 0;
+        while (true) {
+            int c = _parser.getc();
+            if (c < 0) {
+                break;  // timeout (e.g. busy): the list is incomplete, change nothing
+            }
+            idx_state = ((char)c == kw_state[idx_state]) ? idx_state + 1 : 0;
+            idx_ok = ((char)c == kw_ok[idx_ok]) ? idx_ok + 1 : 0;
+            idx_error = ((char)c == kw_error[idx_error]) ? idx_error + 1 : 0;
+            if (idx_state >= (int)(sizeof(kw_state) - 1)) {
+                int d = _parser.getc();
+                if (d >= '0' && d < '0' + SOCKET_COUNT) {
+                    listed |= (1 << (d - '0'));
+                }
+                idx_state = 0;
+            }
+            if (idx_ok >= (int)(sizeof(kw_ok) - 1)) {
+                complete = true;
+                break;
+            }
+            if (idx_error >= (int)(sizeof(kw_error) - 1)) {
+                break;
+            }
+        }
+    }
+
+    bool freed = false;
+    if (complete) {
+        setTimeout(500);
+        for (int i = 0; i < SOCKET_COUNT; i++) {
+            uint32_t bit = (1 << i);
+            if (!(orphans & bit)) {
+                continue;
+            }
+            if ((listed & bit) == 0
+                    || (_parser.send("AT+CIPCLOSE=%d", i) && _parser.recv("OK"))) {
+                _id_bits &= ~bit;
+                _clear_socket_packets(i);
+                freed = true;
+            }
+        }
+    }
+    setTimeout();
+    _smutex.unlock();
+
+    return freed;
 }
 
 void ESP32::event()
