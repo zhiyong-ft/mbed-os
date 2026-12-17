@@ -149,6 +149,14 @@ int ESP32Stack::socket_connect(void *handle, const SocketAddress &addr)
         return NSAPI_ERROR_NO_SOCKET;
     }
 
+    // An address without an IP (typically from a failed gethostbyname() whose result the caller ignored) must not
+    // reach the ESP: AT+CIPSTART then gets an unprintable host name, which the ESP tries to resolve itself and
+    // answers "busy p..." to every command for about 20 s. Websocket sends time out, closes are refused (the
+    // socket slot is never freed) and the caller's thread stalls.
+    if (!addr) {
+        return NSAPI_ERROR_NO_ADDRESS;
+    }
+
     if (socket->proto == NSAPI_UDP) {
         if (!_esp->open("UDP", socket->id, addr.get_ip_address(), addr.get_port(), _local_ports[socket->id])) {
             return NSAPI_ERROR_DEVICE_ERROR;
@@ -224,6 +232,11 @@ int ESP32Stack::socket_sendto(void *handle, const SocketAddress &addr, const voi
 
     if (!socket) {
         return NSAPI_ERROR_NO_SOCKET;
+    }
+
+    // See socket_connect(): never pass an address without an IP to the ESP
+    if (!addr) {
+        return NSAPI_ERROR_NO_ADDRESS;
     }
 
     if (socket->connected && socket->addr != addr) {
